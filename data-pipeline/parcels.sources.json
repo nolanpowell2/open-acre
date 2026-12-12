@@ -1,0 +1,17 @@
+{
+  "sources": [],
+  "county_source_registry": "iowa-county-parcel-sources.csv",
+  "historical_fallback": {
+    "endpoint": "https://services3.arcgis.com/kd9gaiUExYqUbnoq/ArcGIS/rest/services/Iowa_Parcels_2017/FeatureServer/0",
+    "county_field": "COUNTYNAME",
+    "field_map": {
+      "owner_name": "DEEDHOLDER",
+      "parcel_id": "STATEPARID",
+      "county": "COUNTYNAME"
+    },
+    "county_name_aliases": {
+      "O'Brien": "O' BRIEN"
+    },
+    "source_vintage": "Historical statewide parcel snapshot; data no newer than 2017-11-02"
+  }
+}

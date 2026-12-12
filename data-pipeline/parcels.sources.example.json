@@ -1,0 +1,25 @@
+{
+  "sources": [
+    {
+      "county": "Example County",
+      "endpoint": "https://county.example.gov/arcgis/rest/services/Parcels/FeatureServer/0",
+      "where": "1=1",
+      "field_map": {
+        "owner_name": "OWNER_NAME",
+        "parcel_id": "PARCEL_ID",
+        "acres": "ACRES",
+        "county": "COUNTY_NAME"
+      }
+    },
+    {
+      "county": "Example County",
+      "path": "./county-data/parcels.shp",
+      "source_crs": "EPSG:26915",
+      "field_map": {
+        "owner_name": "OWNER",
+        "parcel_id": "PARCEL_NO",
+        "acres": "GIS_ACRES"
+      }
+    }
+  ]
+}
