@@ -5,10 +5,20 @@ import {
   type Marker as MarkerType,
 } from 'maplibre-gl'
 import FeatureSheet from './components/FeatureSheet'
+import HistoricalPeriodPicker from './components/HistoricalPeriodPicker'
 import LayerPanel from './components/LayerPanel'
 import MapCanvas, { type Basemap } from './components/MapCanvas'
 import MapControls from './components/MapControls'
+import RecentImageryTimeline from './components/RecentImageryTimeline'
 import type { DnrLayerId, DnrSelection } from './services/dnrLayers'
+import {
+  DEFAULT_HISTORICAL_IMAGERY_PERIOD,
+  type HistoricalImageryPeriod,
+} from './services/historicalImagery'
+import {
+  fetchRecentImageryDates,
+  type RecentImageryCatalog,
+} from './services/recentImagery'
 import './App.css'
 
 const INITIAL_LAYERS: Record<DnrLayerId, boolean> = {
@@ -23,11 +33,68 @@ const INITIAL_LAYERS: Record<DnrLayerId, boolean> = {
 
 function App() {
   const [basemap, setBasemap] = useState<Basemap>('topo')
+  const [historicalPeriod, setHistoricalPeriod] =
+    useState<HistoricalImageryPeriod>(DEFAULT_HISTORICAL_IMAGERY_PERIOD)
+  const [imageryArchiveMode, setImageryArchiveMode] = useState<
+    'recent' | 'history'
+  >('recent')
+  const [recentImageryCatalog, setRecentImageryCatalog] =
+    useState<RecentImageryCatalog | null>(null)
+  const [recentImageryDate, setRecentImageryDate] = useState<string | null>(
+    null,
+  )
+  const [recentImageryLoading, setRecentImageryLoading] = useState(false)
+  const [recentImageryError, setRecentImageryError] = useState<string | null>(
+    null,
+  )
   const [visibleLayers, setVisibleLayers] = useState(INITIAL_LAYERS)
   const [selection, setSelection] = useState<DnrSelection | null>(null)
   const [map, setMap] = useState<MapLibreMapType | null>(null)
   const [notice, setNotice] = useState('')
   const markerRef = useRef<MarkerType | null>(null)
+  const recentImageryRequestRef = useRef(false)
+
+  const loadRecentImagery = () => {
+    if (recentImageryCatalog || recentImageryRequestRef.current) return
+    recentImageryRequestRef.current = true
+    setRecentImageryLoading(true)
+    setRecentImageryError(null)
+    void fetchRecentImageryDates()
+      .then((catalog) => {
+        setRecentImageryCatalog(catalog)
+        setRecentImageryDate(
+          (currentDate) =>
+            catalog.dates.find((entry) => entry.date === currentDate)?.date ??
+            [...catalog.dates]
+              .reverse()
+              .find((entry) => entry.hasCenterCoverage)?.date ??
+            catalog.dates[catalog.dates.length - 1]?.date ??
+            null,
+        )
+      })
+      .catch((error: unknown) => {
+        setRecentImageryError(
+          error instanceof Error
+            ? error.message
+            : 'Unable to load recent imagery dates.',
+        )
+      })
+      .finally(() => {
+        setRecentImageryLoading(false)
+        recentImageryRequestRef.current = false
+      })
+  }
+
+  const selectImageryArchiveMode = (mode: 'recent' | 'history') => {
+    setImageryArchiveMode(mode)
+    setBasemap(mode)
+    if (mode === 'recent') {
+      loadRecentImagery()
+      if (map && map.getZoom() < 9) {
+        map.flyTo({ zoom: 9, duration: 900 })
+      }
+    }
+  }
 
   const toggleLayer = (layer: DnrLayerId) => {
     setVisibleLayers((current) => ({ ...current, [layer]: !current[layer] }))
@@ -63,10 +130,17 @@ function App() {
     )
   }
 
+  const isImageryArchiveActive =
+    basemap === 'recent' || basemap === 'history'
+
   return (
-    <main className="app-shell">
+    <main
+      className={`app-shell${isImageryArchiveActive ? ' imagery-archive-active' : ''}`}
+    >
       <MapCanvas
         basemap={basemap}
+        historicalPeriod={historicalPeriod}
+        recentImageryDate={recentImageryDate}
         visibleLayers={visibleLayers}
         onSelect={setSelection}
         onReady={setMap}
@@ -86,23 +160,83 @@ function App() {
             <small>OUTDOORS, OPEN TO ALL</small>
           </span>
         </a>
-        <div className="basemap-switch" role="group" aria-label="Basemap">
-          <button
-            type="button"
-            className={basemap === 'topo' ? 'selected' : ''}
-            aria-pressed={basemap === 'topo'}
-            onClick={() => setBasemap('topo')}
-          >
-            Topo
-          </button>
-          <button
-            type="button"
-            className={basemap === 'satellite' ? 'selected' : ''}
-            aria-pressed={basemap === 'satellite'}
-            onClick={() => setBasemap('satellite')}
-          >
-            Satellite
-          </button>
+        <div className="map-style-controls">
+          <div className="basemap-switch" role="group" aria-label="Basemap">
+            <button
+              type="button"
+              className={basemap === 'topo' ? 'selected' : ''}
+              aria-pressed={basemap === 'topo'}
+              onClick={() => setBasemap('topo')}
+            >
+              Topo
+            </button>
+            <button
+              type="button"
+              className={basemap === 'satellite' ? 'selected' : ''}
+              aria-pressed={basemap === 'satellite'}
+              onClick={() => setBasemap('satellite')}
+            >
+              Satellite
+            </button>
+            <button
+              type="button"
+              className={isImageryArchiveActive ? 'selected' : ''}
+              aria-pressed={isImageryArchiveActive}
+              onClick={() => {
+                if (isImageryArchiveActive) {
+                  setBasemap('satellite')
+                } else {
+                  selectImageryArchiveMode(imageryArchiveMode)
+                }
+              }}
+            >
+              Archive
+            </button>
+          </div>
+          {isImageryArchiveActive && (
+            <div className="imagery-control-panel">
+              <div
+                className="imagery-mode-switch"
+                role="group"
+                aria-label="Archive imagery type"
+              >
+                <button
+                  type="button"
+                  aria-pressed={basemap === 'recent'}
+                  onClick={() => selectImageryArchiveMode('recent')}
+                >
+                  Satellite dates
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={basemap === 'history'}
+                  onClick={() => selectImageryArchiveMode('history')}
+                >
+                  Aerial photos
+                </button>
+              </div>
+              {basemap === 'history' ? (
+                <HistoricalPeriodPicker
+                  value={historicalPeriod}
+                  onChange={setHistoricalPeriod}
+                />
+              ) : (
+                <>
+                  <RecentImageryTimeline
+                    catalog={recentImageryCatalog}
+                    date={recentImageryDate}
+                    loading={recentImageryLoading}
+                    error={recentImageryError}
+                    onChange={setRecentImageryDate}
+                    onRetry={loadRecentImagery}
+                  />
+                  <p className="imagery-archive-note">
+                    Landsat 30 m from 1995 · Sentinel-2 10 m from 2015
+                  </p>
+                </>
+              )}
+            </div>
+          )}
         </div>
       </header>
 

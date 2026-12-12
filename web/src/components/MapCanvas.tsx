@@ -3,6 +3,7 @@ import {
   addProtocol,
   GeoJSONSource,
   Map as MapLibreMap,
+  type RasterTileSource,
   type Map as MapLibreMapType,
   type MapMouseEvent,
   type StyleSpecification,
@@ -15,6 +16,11 @@ import {
   type DnrProperties,
   type DnrSelection,
 } from '../services/dnrLayers'
+import {
+  getHistoricalImageryTileUrl,
+  type HistoricalImageryPeriod,
+} from '../services/historicalImagery'
+import { getRecentImageryTileUrl } from '../services/recentImagery'
 import 'maplibre-gl/dist/maplibre-gl.css'
 
 const protocol = new Protocol()
@@ -35,6 +41,73 @@ const SATELLITE_STYLE: StyleSpecification = {
     },
   },
   layers: [{ id: 'imagery', type: 'raster', source: 'imagery' }],
+}
+
+const HISTORICAL_IMAGERY_SOURCE_ID = 'historical-imagery'
+const HISTORICAL_IMAGERY_LAYER_ID = 'historical-imagery-layer'
+const HISTORICAL_IMAGERY_ATTRIBUTION =
+  'Iowa State University GIS Support & Research Facility and contributing data providers'
+const RECENT_IMAGERY_SOURCE_ID = 'recent-satellite-imagery'
+const RECENT_IMAGERY_LAYER_ID = 'recent-satellite-imagery-layer'
+const RECENT_IMAGERY_ATTRIBUTION =
+  'Landsat © USGS/NASA; Sentinel-2 © ESA/Copernicus; processed by Microsoft Planetary Computer'
+const RECENT_IMAGERY_TILE_UPDATE_DELAY_MS = 300
+
+function createHistoricalImageryStyle(
+  period: HistoricalImageryPeriod,
+): StyleSpecification {
+  return {
+    version: 8,
+    sources: {
+      [HISTORICAL_IMAGERY_SOURCE_ID]: {
+        type: 'raster',
+        tiles: [getHistoricalImageryTileUrl(period)],
+        tileSize: 256,
+        attribution: HISTORICAL_IMAGERY_ATTRIBUTION,
+      },
+    },
+    layers: [
+      {
+        id: HISTORICAL_IMAGERY_LAYER_ID,
+        type: 'raster',
+        source: HISTORICAL_IMAGERY_SOURCE_ID,
+      },
+    ],
+  }
+}
+
+function createRecentImageryStyle(date: string): StyleSpecification {
+  return {
+    version: 8,
+    sources: {
+      imagery: {
+        type: 'raster',
+        tiles: [
+          'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+        ],
+        tileSize: 256,
+        attribution:
+          'Tiles © Esri — Source: Esri, Maxar, Earthstar Geographics, and the GIS User Community',
+      },
+      [RECENT_IMAGERY_SOURCE_ID]: {
+        type: 'raster',
+        tiles: [getRecentImageryTileUrl(date)],
+        tileSize: 256,
+        minzoom: 9,
+        maxzoom: 18,
+        attribution: RECENT_IMAGERY_ATTRIBUTION,
+      },
+    },
+    layers: [
+      { id: 'imagery', type: 'raster', source: 'imagery' },
+      {
+        id: RECENT_IMAGERY_LAYER_ID,
+        type: 'raster',
+        source: RECENT_IMAGERY_SOURCE_ID,
+        minzoom: 9,
+      },
+    ],
+  }
 }
 
 const FILL_LAYER_ID = 'hunting-fill'
@@ -87,10 +160,12 @@ const LAYER_IDS: Record<DnrLayerId, string[]> = {
   ],
 }
 
-export type Basemap = 'topo' | 'satellite'
+export type Basemap = 'topo' | 'satellite' | 'history' | 'recent'
 
 type Props = {
   basemap: Basemap
+  historicalPeriod: HistoricalImageryPeriod
+  recentImageryDate: string | null
   visibleLayers: Record<DnrLayerId, boolean>
   onSelect: (selection: DnrSelection | null) => void
   onReady: (map: MapLibreMapType) => void
@@ -398,6 +473,8 @@ async function fetchVisibleParcelData(
 
 export default function MapCanvas({
   basemap,
+  historicalPeriod,
+  recentImageryDate,
   visibleLayers,
   onSelect,
   onReady,
@@ -406,11 +483,36 @@ export default function MapCanvas({
   const containerRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<MapLibreMapType | null>(null)
   const updateParcelsRef = useRef<() => void>(() => {})
-  const latestRef = useRef({ visibleLayers, onSelect, onReady, onError })
+  const hasRecentImageryDate = recentImageryDate !== null
+  const latestRef = useRef({
+    basemap,
+    historicalPeriod,
+    recentImageryDate,
+    visibleLayers,
+    onSelect,
+    onReady,
+    onError,
+  })
 
   useEffect(() => {
-    latestRef.current = { visibleLayers, onSelect, onReady, onError }
-  }, [visibleLayers, onSelect, onReady, onError])
+    latestRef.current = {
+      basemap,
+      historicalPeriod,
+      recentImageryDate,
+      visibleLayers,
+      onSelect,
+      onReady,
+      onError,
+    }
+  }, [
+    basemap,
+    historicalPeriod,
+    recentImageryDate,
+    visibleLayers,
+    onSelect,
+    onReady,
+    onError,
+  ])
 
   useEffect(() => {
     if (!containerRef.current) return
@@ -457,6 +559,22 @@ export default function MapCanvas({
 
     const addDataLayers = () => {
       const current = latestRef.current
+      if (current.basemap === 'history') {
+        const source = map.getSource<RasterTileSource>(
+          HISTORICAL_IMAGERY_SOURCE_ID,
+        )
+        source?.setTiles([
+          getHistoricalImageryTileUrl(current.historicalPeriod),
+        ])
+      }
+      if (current.basemap === 'recent' && current.recentImageryDate) {
+        const source = map.getSource<RasterTileSource>(
+          RECENT_IMAGERY_SOURCE_ID,
+        )
+        source?.setTiles([
+          getRecentImageryTileUrl(current.recentImageryDate),
+        ])
+      }
       const addGeoJsonSource = (
         sourceId: string,
         sourceUrl: string,
@@ -805,8 +923,64 @@ export default function MapCanvas({
   useEffect(() => {
     const map = mapRef.current
     if (!map) return
-    map.setStyle(basemap === 'topo' ? TOPO_STYLE : SATELLITE_STYLE)
-  }, [basemap])
+    const style =
+      basemap === 'topo'
+        ? TOPO_STYLE
+        : basemap === 'satellite'
+          ? SATELLITE_STYLE
+          : basemap === 'history'
+            ? createHistoricalImageryStyle(
+                latestRef.current.historicalPeriod,
+              )
+            : hasRecentImageryDate && latestRef.current.recentImageryDate
+              ? createRecentImageryStyle(
+                  latestRef.current.recentImageryDate,
+                )
+              : SATELLITE_STYLE
+    map.setStyle(style)
+  }, [basemap, hasRecentImageryDate])
+
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || basemap !== 'history') return
+    const source = map.getSource<RasterTileSource>(
+      HISTORICAL_IMAGERY_SOURCE_ID,
+    )
+    source?.setTiles([getHistoricalImageryTileUrl(historicalPeriod)])
+  }, [basemap, historicalPeriod])
+
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || basemap !== 'recent' || !recentImageryDate) return
+
+    const updateRecentTiles = () => {
+      if (
+        latestRef.current.basemap !== 'recent' ||
+        !latestRef.current.recentImageryDate
+      ) {
+        return
+      }
+      const source = map.getSource<RasterTileSource>(
+        RECENT_IMAGERY_SOURCE_ID,
+      )
+      source?.setTiles([
+        getRecentImageryTileUrl(latestRef.current.recentImageryDate),
+      ])
+    }
+
+    const timeoutId = window.setTimeout(() => {
+      if (map.getSource(RECENT_IMAGERY_SOURCE_ID)) {
+        updateRecentTiles()
+      } else {
+        map.once('style.load', updateRecentTiles)
+      }
+    }, RECENT_IMAGERY_TILE_UPDATE_DELAY_MS)
+
+    return () => {
+      window.clearTimeout(timeoutId)
+      map.off('style.load', updateRecentTiles)
+    }
+  }, [basemap, recentImageryDate])
 
   useEffect(() => {
     const map = mapRef.current
